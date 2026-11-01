@@ -110,7 +110,7 @@ class UserConfig():
 
     Note:
         These attribute only exist if tkinter package is installed:
-        'lift', 'fps_label', 'fps_only_draw'.
+        'lift', 'fps_label', 'fps_only_draw', 'halloween_logo'.
         The tkinter package comes by default in a normal Python installation, but in some
         installations, as well as on systems without a graphical interface, it may not.
         To verify, you can use the boolean variable 'TKINTER'.
@@ -127,6 +127,7 @@ class UserConfig():
             to jump over everything else when running.
         fps_label (bool): Set to True to display an FPS counter.
         fps_only_draw (bool): Set to True to only mesure draw function.
+        halloween_logo (bool): Set the custom Halloween logo. 
         graph_legend_fontsize (str|int): Font size in price graph legends.
             int or 'xx-small', 'x-small', 'small', 'medium', 'large', 'x-large', 'xx-large'.
         graph_legend_pname (bool): Displays a legend for 'price' and 'volume' in price graph.
@@ -164,6 +165,7 @@ class UserConfig():
         lift:bool = True
         fps_label:bool = False
         fps_only_draw:bool = False
+        halloween_logo:bool = True
 
     graph_legend_fontsize:str|int = 'x-small' 
     # 'xx-small' > 'x-small' > 'small' > 'medium' > 'large' > 'x-large' > 'xx-large'
@@ -288,7 +290,7 @@ class DataState():
     _orders_nclose:None|bool = None
     _nper_commission:None|bool = None
 
-def draw_plot(value_index:int, **kwargs) -> Callable:
+def draw_plot(value_index:int, background:bool = False, **kwargs) -> Callable:
     """
     Draw plot
 
@@ -307,6 +309,7 @@ def draw_plot(value_index:int, **kwargs) -> Callable:
 
     Args:
         value_index (int): Index of the value to draw.
+        background (bool, optional): If it is True, the attribute '_is_background' is added.
         **kwargs: Extra arguments passed to the 'plot' function.
 
     Returns:
@@ -314,11 +317,13 @@ def draw_plot(value_index:int, **kwargs) -> Callable:
     """
 
     def wrapper(ax:Axes, index:Sequence|np.ndarray, values:Sequence, zorder:float=0.4, **kn_) -> list:
+        plot = ax.plot(index, values[value_index], **kwargs, zorder=zorder)
+        if background: setattr(plot, '_is_background', True)
 
-        return ax.plot(index, values[value_index], **kwargs, zorder=zorder)
+        return plot
     return wrapper
 
-def drawax_hline(cord:float, color:str, **kwargs) -> Callable:
+def drawax_hline(cord:float, color:str, background:bool = False, **kwargs) -> Callable:
     """
     Draw horizontal axis line
 
@@ -328,6 +333,7 @@ def drawax_hline(cord:float, color:str, **kwargs) -> Callable:
     Args:
         cord (float): Line coordinate.
         color (str): Color of the line.
+        background (bool, optional): If it is True, the attribute '_is_background' is added.
         **kwargs: Extra arguments passed to the 'axhline' function.
 
     Returns:
@@ -335,11 +341,14 @@ def drawax_hline(cord:float, color:str, **kwargs) -> Callable:
     """
 
     def wrapper(ax:Axes, *a_, zorder:float=0.4, **kn_) -> Line2D:
-        return ax.axhline(cord, color=color, **kwargs, zorder=zorder)
+        hline = ax.axhline(cord, color=color, **kwargs, zorder=zorder)
+        if background: setattr(hline, '_is_background', True)
+
+        return hline
     return wrapper
 
 def draw_pointsln(value_index:int, cord:float, marker:MarkerStyle|str, 
-                marker_colors:dict, **kwargs) -> Callable:
+                marker_colors:dict, background:bool = False, **kwargs) -> Callable:
     """
     Draw points line
 
@@ -352,6 +361,7 @@ def draw_pointsln(value_index:int, cord:float, marker:MarkerStyle|str,
         marker (MarkerStyle): The marker style
         marker_colors (dict): Dictionary with line value and corresponding marker color.
             Example: `{1:'black', 0:'gray'}`.
+        background (bool, optional): If it is True, the attribute '_is_background' is added.
         **kwargs: Extra arguments passed to the 'scatter' function.
 
     Returns:
@@ -367,10 +377,14 @@ def draw_pointsln(value_index:int, cord:float, marker:MarkerStyle|str,
         if not isinstance(marker, MarkerStyle):
             marker = MarkerStyle(marker)
 
-        return ax.scatter(index, y, marker=marker, color=marker_arr_c, **kwargs, zorder=zorder)
+        sc = ax.scatter(index, y, marker=marker, color=marker_arr_c, **kwargs, zorder=zorder)
+        if background: setattr(sc, '_is_background', True)
+
+        return sc
     return wrapper
 
-def drawax_btw(btw:tuple[float, float], color:str, **kwargs) -> Callable:
+def drawax_btw(btw:tuple[float, float], color:str, 
+    background:bool = False, **kwargs) -> Callable:
     """
     Draw axis area
 
@@ -380,6 +394,7 @@ def drawax_btw(btw:tuple[float, float], color:str, **kwargs) -> Callable:
     Args:
         btw (tuple[float, float]): Tuple with the coordinates between which it will be drawn.
         color (str): Color of the area.
+        background (bool, optional): If it is True, the attribute '_is_background' is added.
         **kwargs: Extra arguments passed to the 'axhspan' function.
 
     Returns:
@@ -387,11 +402,14 @@ def drawax_btw(btw:tuple[float, float], color:str, **kwargs) -> Callable:
     """
 
     def wrapper(ax:Axes, *a_, zorder:float=0.4, **kn_) -> Polygon:
+        pl = ax.axhspan(*btw, color=color, **kwargs, zorder=zorder)
+        if background: setattr(pl, '_is_background', True)
 
-        return ax.axhspan(*btw, color=color, **kwargs, zorder=zorder)
+        return pl
     return wrapper
 
-def draw_btw(btw_index:tuple[int, int], color:str|Sequence, **kwargs) -> Callable:
+def draw_btw(btw_index:tuple[int, int], color:str|Sequence, 
+    background:bool = False, **kwargs) -> Callable:
     """
     Draw area
 
@@ -402,6 +420,7 @@ def draw_btw(btw_index:tuple[int, int], color:str|Sequence, **kwargs) -> Callabl
         btw (tuple[int, int]): Tuple with the index of value between which it will be drawn.
         color (str|Squence): Color of the area. If a list is passed, the first one will be 
             used when they move away and the second one when they approach.
+        background (bool, optional): If it is True, the attribute '_is_background' is added.
         **kwargs: Extra arguments passed to the 'fill_between' functions.
 
     Returns:
@@ -420,7 +439,7 @@ def draw_btw(btw_index:tuple[int, int], color:str|Sequence, **kwargs) -> Callabl
             (color, color) if isinstance(color, str) or len(color) < 2 
             else (color[0], color[1]))
 
-        collections.insert(0, ax.fill_between(
+        collections.append(ax.fill_between(
             index,
             *get_values, # type: ignore
             where=(hist>=0),
@@ -430,7 +449,7 @@ def draw_btw(btw_index:tuple[int, int], color:str|Sequence, **kwargs) -> Callabl
             **kwargs
             ))
 
-        collections.insert(1, ax.fill_between(
+        collections.append(ax.fill_between(
             index,
             *get_values, # type: ignore
             where=(hist<0),
@@ -440,10 +459,15 @@ def draw_btw(btw_index:tuple[int, int], color:str|Sequence, **kwargs) -> Callabl
             **kwargs
             ))
 
+        if background: 
+            setattr(collections[0], '_is_background', True)
+            setattr(collections[1], '_is_background', True)
+
         return collections
     return wrapper
 
-def draw_btw_pathcll(btw_index:tuple[int, int], color:str|Sequence, color_d:str|Sequence) -> Callable:
+def draw_btw_pathcll(btw_index:tuple[int, int], color:str|Sequence, 
+    color_d:str|Sequence, background:bool = False) -> Callable:
     """
     Draw area 
 
@@ -455,6 +479,7 @@ def draw_btw_pathcll(btw_index:tuple[int, int], color:str|Sequence, color_d:str|
         color (str|Squence): Color of the area. If a list is passed, the first one will be 
             used when they move away and the second one when they approach.
         color_d (str|Sequence): It works the same as the 'color' argument but when the difference is negative.
+        background (bool, optional): If it is True, the attribute '_is_background' is added.
 
     Returns:
         Callable: Wrapper.
@@ -495,12 +520,13 @@ def draw_btw_pathcll(btw_index:tuple[int, int], color:str|Sequence, color_d:str|
 
         coll = ax.add_collection(PathCollection( # type: ignore
             paths, facecolors=face_colors, linewidths=1.2, zorder=zorder))
-        ax.autoscale_view()
+        if background: setattr(coll, '_is_background', True)
 
         return coll
     return wrapper
 
-def draw_hist(value_index:int, color:str|Sequence, color_d:str|Sequence, **kwargs) -> Callable:
+def draw_hist(value_index:int, color:str|Sequence, color_d:str|Sequence, 
+            background:bool = False, **kwargs) -> Callable:
     """
     Draw histogram 
 
@@ -511,6 +537,7 @@ def draw_hist(value_index:int, color:str|Sequence, color_d:str|Sequence, **kwarg
         color (str|Squence): Color of the hist. If a list is passed, the first one will be 
             used when the histogram grows and the second one when it decreases.
         color_d (str|Sequence): It works the same as the 'color' argument but when the hist is negative.
+        background (bool, optional): If it is True, the attribute '_is_background' is added.
         **kwargs: Extra arguments passed to the 'fill_between' functions.
     
     Returns:
@@ -536,9 +563,11 @@ def draw_hist(value_index:int, color:str|Sequence, color_d:str|Sequence, **kwarg
             else (color_downd if y[i] > diff[i] else color_down) for i in range(len(y))]
 
         patches = [Rectangle((xi, 0), width, yi) for xi, yi in zip(x, y)]
-        ax.add_collection(PatchCollection(patches, color=color_list, # type: ignore
-            linewidth=0, zorder=zorder))
-        ax.autoscale_view()
+        patch_coll = PatchCollection(patches, color=color_list, 
+            linewidth=0, zorder=zorder)
+
+        if background: setattr(patch_coll, '_is_background', True)
+        ax.add_collection(patch_coll) # type: ignore
 
         # PatchCollection not have a handler
         return [
@@ -607,7 +636,7 @@ class PlotState():
         # 'bg','fr','btn' are required for each style.
         'lightmode':{
             'bg': '#e5e5e5', 
-            'fr': 'SystemButtonFace', 
+            'fr': '#f0f0f0', 
             'btn': '#000000',
             'btna': "#FFFFFF"
         },
@@ -748,22 +777,22 @@ class PlotState():
         'idct_bb':{'panel':'price', 'color':['#f23645', '#2D2DFF', '#089981'], 
             'dtSource':'close',
             'style':[
-                draw_btw((0,2), '#6565FF12')
+                draw_btw((0,2), '#6565FF12', background=True)
             ]},
         'idct_rsi':{'panel':None, 'color':['#9B40C8', '#FFF700'], 
             'dtSource':'close',
             'style':[
-                drawax_hline(70, '#FFFFFF36', linestyle=(0, (1.5,1))), 
-                drawax_hline(30, '#FFFFFF36', linestyle=(0, (1.5,1))), 
+                drawax_hline(70, '#FFFFFF36', linestyle=(0, (1.5,1)), background=True), 
+                drawax_hline(30, '#FFFFFF36', linestyle=(0, (1.5,1)), background=True), 
                 drawax_hline(50, '#FFFFFF36', linestyle=(0, (1.5,1))), 
-                drawax_btw((70, 30), '#BB00D824',),
+                drawax_btw((70, 30), '#BB00D824', background=True),
             ]},
         'idct_stochastic':{'panel':None, 'color':['#2660FF', '#FF6F00'], 
             'style':[
-                drawax_hline(70, '#FFFFFF36', linestyle=(0, (1.5,1))), 
-                drawax_hline(30, '#FFFFFF36', linestyle=(0, (1.5,1))), 
+                drawax_hline(70, '#FFFFFF36', linestyle=(0, (1.5,1)), background=True), 
+                drawax_hline(30, '#FFFFFF36', linestyle=(0, (1.5,1)), background=True), 
                 drawax_hline(50, '#FFFFFF36', linestyle=(0, (1.5,1))), 
-                drawax_btw((70, 30), '#008CFF24',),
+                drawax_btw((70, 30), '#008CFF24', background=True),
             ]},
         'idct_adx':{'panel':None, 'color':['#FF0000A1', '#0044FFA1', '#5D5D5DA1'],
             'style':[
@@ -779,7 +808,7 @@ class PlotState():
         'idct_sqzmom':{'panel':None, 'color':[None],
             'styleOnDraw':[
                 draw_hist(1, color=('#0AAF0A', '#AF0909'), color_d=('#0A5D0A', '#5C0909')),
-                draw_pointsln(0, 0, 'x', {1:'black', 0:'gray'}, s=2),
+                draw_pointsln(0, 0, 'x', {1:'black', 0:'gray'}, s=2, background=True),
             ], 
         },
         'idct_mom':{'panel':None, 'color':['#2D2DFF'],
@@ -787,7 +816,7 @@ class PlotState():
             },
         'idct_ichimoku':{'panel':'price', 'color':['#C4E293', '#E29393', '#2450C0', '#C0110B'], 
             'style':[
-                draw_btw((0,1), ('#81B13324', '#AA2F2F24'))
+                draw_btw((0,1), ('#81B13324', '#AA2F2F24'), background=True)
             ]},
         'idct_atr':{'panel':None, 'color':['#B71C1C']},
     })

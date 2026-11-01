@@ -202,7 +202,7 @@ def sharpe_ratio(ann_av:float|np.floating, year_days:int, diary_per:pd.Series|np
 
     return (ann_av / np.sqrt(year_days) / std_dev)
 
-def sharpe_ratio_woa(returns:pd.Series|np.ndarray) -> float:
+def sharpe_ratio_woa(returns:pd.Series|np.ndarray) -> np.floating|float:
     """
     Sharpe ratio without annualization.
 
@@ -215,7 +215,7 @@ def sharpe_ratio_woa(returns:pd.Series|np.ndarray) -> float:
         returns (Series|ndarray): Returns.
 
     Returns:
-        float: Sharpe ratio.
+        floating|float: Sharpe ratio.
     """
 
     returns = returns[~np.isnan(returns)]
@@ -667,7 +667,7 @@ def distribution_chart(data:tuple[dict[str, np.ndarray|list], str], view:str = '
 
                 sorted_results = np.sort(last_result)
                 parts = np.array_split(sorted_results, 100)
-                means:list[float] = [np.mean(part) for part in parts if len(part) > 0]
+                means:list = [np.mean(part) for part in parts if len(part) > 0]
 
                 color_u = lambda x: utils.mult_color(
                     color=market_colors['u'], multiplier=x)

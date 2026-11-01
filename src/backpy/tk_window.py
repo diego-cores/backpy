@@ -51,6 +51,7 @@ class CustomToolbar(NavigationToolbar2Tk):
         toolitems: Buttons list.
         icon_map: Dictionary of the file name of each button logo. If the 
             name has separators or '/', it will be taken as the complete path.
+        canvas: Canvas containing the matplotlib figure.
         window: Window root.
         color_act: Color of the sunken buttons.
         color_btn: Color of buttons and icons.
@@ -59,10 +60,15 @@ class CustomToolbar(NavigationToolbar2Tk):
         custom_img: Custom icons saved.
 
     Private Attributes:
+        _cords_after_id: After ID of the coordinates.
+        _cords_time_thide: Time in ms to hide the coordinates after the mouse leaves.
         _org_zoom: Original 'zoom' function used to connect with other toolbars.
         _org_pan: Original 'pan' function used to connect with other toolbars.
 
     Methods:
+        mouseover: Detects if the mouse is over the canvas.
+        set_cords: Method to configure coordinate text, replace if you want to enter a different text.
+        set_message: Configure the call to set_cords. Replacement of the inherited method.
         config_colors: Configure the colors of the buttons and frame.
         run_command: Return a wrapper that executes a method on all instances of 'CustomToolbar'.
         run_zoom: This function are overwritten if zoom is linked.
@@ -96,7 +102,7 @@ class CustomToolbar(NavigationToolbar2Tk):
     }
 
     def __init__(self, canvas:FigureCanvasTkAgg, window:tk.Tk|tk.Toplevel, 
-                 color_btn:str = '#000000', color_bg:str = 'SystemButtonFace', 
+                 color_btn:str = '#000000', color_bg:str = '#f0f0f0', 
                  color_act:str = '#333333', movement:bool = True, 
                  link:bool = False, buttons:list[dict]|None = None) -> None:
         """
@@ -187,10 +193,14 @@ class CustomToolbar(NavigationToolbar2Tk):
             self._ccheck_button(
                 button=btn, before=children[idx + 1] if idx + 1 < len(children) else None)
 
+        self.canvas = canvas
         self.window = window
         self.color_act = color_act
         self.color_btn = color_btn
         self.color_bg = color_bg
+
+        self._cords_after_id:str|None = None
+        self._cords_time_thide:int = 4000
 
         self._org_zoom = super().zoom
         self._org_pan = super().pan
@@ -211,6 +221,22 @@ class CustomToolbar(NavigationToolbar2Tk):
                 setattr(self, 'run_pan', self.run_command(func='_org_pan'))
 
             linked_toolbars[self].extend(linked_buttons)
+
+    def mouseover(self) -> bool:
+        """
+        Mouse over
+
+        Detects if the mouse is over the canvas.
+
+        Return:
+            bool: True or False.
+        """
+
+        w = self.canvas.get_tk_widget()
+        x, y = w.winfo_pointerxy()
+        wx, wy = w.winfo_rootx(), w.winfo_rooty()
+
+        return wx <= x < wx + w.winfo_width() and wy <= y < wy + w.winfo_height()
 
     def _ccheck_button(self, button:dict, before:tk.Misc|None) -> None:
         """
@@ -295,7 +321,7 @@ class CustomToolbar(NavigationToolbar2Tk):
             _cm.plot_state._linked_toolbars = linked_toolbars
         return wrapper
 
-    def run_zoom(self, *args:list):
+    def run_zoom(self, *args):
         """
         Run zoom
 
@@ -303,7 +329,7 @@ class CustomToolbar(NavigationToolbar2Tk):
         """
         return super().zoom(*args)
 
-    def run_pan(self, *args:list):
+    def run_pan(self, *args):
         """
         Run pan
 
@@ -317,8 +343,24 @@ class CustomToolbar(NavigationToolbar2Tk):
     def pan(self, *args):
         return self.run_pan(*args)
 
-    def set_message(self, s:str) -> None:
+    def set_cords(self, s:str) -> None:
         self.message.set(s)
+
+    def set_message(self, s:str) -> None:
+        """
+        Set message
+
+        Call 'set_cords' to set the label, and set a timeout.
+        To change the coordinate text, replace 'set_cords'.
+        """
+
+        if self._cords_after_id:
+            self.window.after_cancel(self._cords_after_id)
+            self._cords_after_id = None
+
+        self.set_cords(s)
+        self._cords_after_id = self.window.after(self._cords_time_thide, 
+            lambda: self.message.set('') if not self.mouseover() else None)
 
     def config_colors(self) -> None:
         """
@@ -421,7 +463,7 @@ class CustomWin:
 
     def __init__(self, master:tk.Tk|None = None,
                  title:str|Callable|None = 'BackPy interface', 
-                 frame_color:str = 'SystemButtonFace', 
+                 frame_color:str = '#f0f0f0', 
                  buttons_color:str = '#000000', 
                  button_act:str = '#333333', 
                  geometry:str = '1200x600',
@@ -476,7 +518,7 @@ class CustomWin:
         self._after_id_title = None
         self.gen_title(title=self.title)
     
-        self._after_id_lift = self.root.after(100, self.lift)
+        self._after_id_lift = self.root.after(1000, self.lift)
 
         self.root.minsize(int(self.root.winfo_screenwidth()*0.4), 
                           int(self.root.winfo_screenheight()*0.4))
@@ -538,14 +580,16 @@ class CustomWin:
         Configure icon.
 
         Put the icon on the application and change its color.
+        Use 'color_buttons' and 'color_frame' colors for black and white.
         """
 
-        with resources.as_file(resources.files('backpy.assets') / 'icon128x.png') as icon_path:
+        icon = 'icon128x.png' if not _cm.user_config.halloween_logo else 'icon128xhwn.png'
+        with resources.as_file(resources.files('backpy.assets') / icon) as icon_path:
             img = Image.open(icon_path).convert("RGBA")
 
         gray = ImageOps.grayscale(img)
         colorized = ImageOps.colorize(gray, black=self.color_buttons, 
-                                      white="#000000")
+                                      white=self.color_frame)
         colorized.putalpha(img.split()[-1])
 
         self.icon = ImageTk.PhotoImage(colorized, master=self.root)
@@ -853,6 +897,7 @@ class CustomWin:
 
         Note:
             This method adds 'Cross' and 'Snap' to the toolbar.
+            Collections with '_is_background' = True are not considered to snap.
 
         Args:
             fig (Figure): Figure from matplotlib.
@@ -959,14 +1004,8 @@ class CustomWin:
                 for ax in fig.axes:
                     _axes_vertices[ax] = []
 
-                    for l in ax.get_children():
-                        vert = utils.get_vertices(l)
-
-                        if vert is None or len(vert) <= 0:
-                            continue
-
-                        _axes_vertices[ax].extend(vert)
-                    _axes_vertices[ax] = np.asarray(_axes_vertices[ax])
+                    axverts = utils.get_vertices_ax(ax)
+                    if axverts is not None: _axes_vertices[ax] = utils.get_vertices_ax(ax)
                 _get_verts = False
 
             if _toggle_snap:
@@ -1157,10 +1196,10 @@ class CustomWin:
                 and monotonic() >= _cm.plot_state._anim_puntil):
 
                 try:
-                    if fps_onlydraw: fr_counter.set_last()
                     anim.frame_seq = iter(anim.frame_seq) # pyrefly: ignore
                     frame = next(anim.frame_seq) # pyrefly: ignore
 
+                    if fps_onlydraw: fr_counter.set_last()
                     getattr(anim, '_draw_next_frame')(frame, getattr(anim, '_blit'))
                     self.root.update_idletasks()
 
@@ -1255,7 +1294,7 @@ class CustomWin:
         toolbar.config(bg=self.color_frame)
 
         if self._tlbar_cords:
-            toolbar.set_message = MethodType(self._tlbar_cords, toolbar)
+            toolbar.set_cords = MethodType(self._tlbar_cords, toolbar)
 
         self.toolbar_added_buttons = {}
         return toolbar
@@ -1504,7 +1543,7 @@ def new_paneledw(block:bool, force:bool = False, style:dict|None = None) -> None
     btn_color = style.get('btn', '#000000')
     window = CustomWin(
         title=(lambda: rd.choice(custom_unfocus)) if len(custom_unfocus) > 0 else None,
-        frame_color=style.get('fr', 'SystemButtonFace'),
+        frame_color=style.get('fr', '#f0f0f0'),
         buttons_color=btn_color,
         button_act=style.get('btna', '#333333'))
 
@@ -1595,7 +1634,7 @@ def add_window(fig:Figure, title:str|Callable|None = None, block:bool = True,
 
         window = CustomWin(
             title=((lambda: rd.choice(custom_unfocus)) if custom_unfocus else None) if focus_title else title,
-            frame_color=style.get('fr', 'SystemButtonFace'),
+            frame_color=style.get('fr', '#f0f0f0'),
             buttons_color=btn_color,
             button_act=style.get('btna', '#333333'))
 

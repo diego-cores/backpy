@@ -35,6 +35,7 @@ Functions:
     diff_color: Makes a color darker or lighter.
     diff_ccolor: Differentiate a color from another color.
     line2d_collection: Convert a Line2D into a LineCollection.
+    get_vertices_ax: Take all the artist of an axis and return the vertices.
     get_vertices: Get the vertices of a matplotlib artist.
     plot_volume: Function to plot volume on a give `Axes`.
     plot_candles: Function to plot candles on a given `Axes`.
@@ -51,6 +52,7 @@ from matplotlib.markers import MarkerStyle
 from matplotlib import colors as mcolors
 from matplotlib.axes._axes import Axes
 from matplotlib.artist import Artist
+from matplotlib.spines import Spine
 from matplotlib.lines import Line2D
 import matplotlib as mpl
 
@@ -651,7 +653,7 @@ def get_darguments(func: Callable) -> dict:
     def_arguments = dict(zip(name_df, df))
     return def_arguments
 
-def get_arguments(func:Callable, *args:list, **kwargs:dict) -> dict:
+def get_arguments(func:Callable, *args, **kwargs) -> dict:
     """
     Get arguments
 
@@ -843,7 +845,32 @@ def line2d_collection(line:Line2D, ax:Axes|None = None,
 
     return lc
 
-def get_vertices(artist:Artist, sup_nan:bool = True) -> list|None:
+def get_vertices_ax(ax:Axes, ex_bkg:bool = True) -> np.ndarray|None:
+    """
+    Get vertices from axes
+
+    Take all the children of the axis and return the vertices as an ndarray.
+
+    Args:
+        ax (Axes): Axes.
+        ex_bkg (bool): Exclude children with the attribute '_is_background'.
+    """
+
+    all_verts = []
+    for art in ax.get_children():
+        if getattr(art, '_is_background', False) and ex_bkg:
+            continue
+
+        verts = get_vertices(art)
+        if verts is not None and len(verts):
+            all_verts.append(verts)
+
+    if not all_verts:
+        return None
+
+    return np.concatenate(all_verts)
+
+def get_vertices(artist:Artist, sup_nan:bool = True) -> np.ndarray|None:
     """
     Get vertices
 
@@ -854,21 +881,23 @@ def get_vertices(artist:Artist, sup_nan:bool = True) -> list|None:
         sup_nan (bool, optional): Whether to suppress NaN values. Defaults to True.
 
     Returns:
-        list|None: The vertices of the artist, or None if the artist is not supported.
+        ndarray|None: The vertices of the artist, or None if the artist is not supported.
     """
 
-    mask = lambda x: x if not sup_nan else x[~np.isnan(x).any(axis=1)]
     if isinstance(artist, Line2D):
-        result =  [p for p in mask(artist.get_xydata())]
+        vr = artist.get_xydata()
     elif isinstance(artist, Collection):
-        result = []
-        for p in artist.get_paths():
-            result.extend([v for v in mask(p.vertices)])
-    elif isinstance(artist, Patch):
-        result =  [p for p in mask(artist.get_path().transformed(
-            artist.get_patch_transform()).vertices)]
+        paths = artist.get_paths()
+        if not paths: return
+        vr = np.concatenate([p.vertices for p in paths])
+    elif isinstance(artist, Patch) and not isinstance(artist, Spine):
+        vr = artist.get_path().transformed(artist.get_patch_transform()).vertices
     else:
         return
+
+    result = np.asarray(vr)
+    if sup_nan:
+        result = result[~np.isnan(result).any(axis=1)]
 
     return result
 

@@ -37,7 +37,7 @@ logger:logging.Logger = logging.getLogger(__name__)
 
 def def_style(name:str, 
               background:str|tuple[str, ...]|list[str] = '#e5e5e5', 
-              frames:str = 'SystemButtonFace', 
+              frames:str = '#f0f0f0', 
               buttons:str = '#000000', 
               button_act:str | None = None, 
               gardient_dir:bool = True, 
@@ -103,7 +103,7 @@ def def_style(name:str,
         name: {
             'bg':background or '#e5e5e5', 
             'gdir':gardient_dir, 
-            'fr':frames or 'SystemButtonFace',
+            'fr':frames or '#f0f0f0',
             'btn':btn_color, 
             'btna':button_act or '#333333', 
             'vol': volume or 'tab:orange',
@@ -174,7 +174,8 @@ def gradient_ax(ax:Axes, colors:list|tuple,
     Create a diagonal background gradient on the 'ax' with 'ax.imshow'.
 
     Note:
-        The attribute '_is_background' = True is added to the collection.
+        The attribute '_is_background_ax' and 
+        '_is_background' = True is added to the collection.
 
     Args:
         ax (Axes): Axes to draw.
@@ -207,6 +208,7 @@ def gradient_ax(ax:Axes, colors:list|tuple,
     qm = ax.pcolormesh(X, Y, cmap(v), shading='gouraud',
                         transform=ax.transAxes, zorder=-1)
     qm.sticky_edges.x[:] = []; qm.sticky_edges.y[:] = [] # pyrefly: ignore
+    setattr(qm, '_is_background_ax', True)
     setattr(qm, '_is_background', True)
 
     ax.set_ylim(*ylim)
@@ -237,10 +239,12 @@ def custom_ax(ax:Axes, bg:str|tuple|list = '#e5e5e5', edge:bool = False) -> None
         ax.set_facecolor(bg[0] if isinstance(bg, list) else bg)
 
     ax.tick_params(labelleft=False, labelbottom=False, length=0, colors='white')
+
     ax.spines['bottom'].set_color('white')
     ax.spines['left'].set_color('white')
     ax.spines['top'].set_color('white')
     ax.spines['right'].set_color('white')
+    ax.spines[:].set_linewidth(0.3)
     ax.title.set_color('white') # type: ignore
     ax.xaxis.label.set_color('white')
     ax.yaxis.label.set_color('white')

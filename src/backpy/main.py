@@ -29,7 +29,7 @@ Hidden Functions:
     __load_binance_data: Load data from Binance using a client.
 """
 
-from typing import Callable, Sequence
+from typing import Callable, Sequence, Any
 from datetime import datetime
 from pathlib import Path
 from time import time
@@ -1033,13 +1033,11 @@ def run_animation(candles:int = 100, interval:int = 100, log:bool = False,
         cx_log = log if i in ['price', 'volume'] else False
         cpl.config_ax(named_axes[i], bg_color=plt_colors['bg'], 
                     gdir=gdir, log=cx_log)
+        named_axes[i].autoscale(False)
 
     load_prgs.next()
     market_colors = plt_colors.get('mk', {'u':'g', 'd':'r'})
     position_colors = plt_colors.get('psmk', {'u':'g', 'd':'r'})
-
-    for ax in named_axes.values():
-        ax.autoscale(axis='y')
 
     convert_lines = lambda ax: [utils.line2d_collection(line, ax) for line in ax.get_lines()]
     def gen_bbox(ax:Axes, offset:float) -> TransformedBbox:
@@ -1061,6 +1059,23 @@ def run_animation(candles:int = 100, interval:int = 100, log:bool = False,
 
         return TransformedBbox(bbox, ax.get_xaxis_transform())
 
+    def bvert_cache(ax:Axes) -> None:
+        """
+        Build vertices cache
+
+        Build cache with vertices of the axis to scale y.
+
+        Args:
+            ax (Axes): Axes.
+        """
+        nonlocal vert_cache
+
+        xy = utils.get_vertices_ax(ax)
+        if xy is None: vert_cache[ax] = None; return
+
+        xy = xy[np.argsort(xy[:, 0])]
+        vert_cache[ax] = (np.ascontiguousarray(xy[:, 0]), np.ascontiguousarray(xy[:, 1]))
+
     def redraw_graph(data:pd.DataFrame) -> None:
         """
         Redraw graph
@@ -1076,7 +1091,7 @@ def run_animation(candles:int = 100, interval:int = 100, log:bool = False,
         for ax in list(named_axes.values()):
             ax.set_prop_cycle(None)
             for art in [*ax.lines, *ax.collections, *ax.patches]:
-                if not getattr(art, '_is_background', False):
+                if not getattr(art, '_is_background_ax', False):
                     art.remove()
         assert _cm.data_state._data_width
 
@@ -1106,8 +1121,8 @@ def run_animation(candles:int = 100, interval:int = 100, log:bool = False,
 
         # Alpha window
         for coll in pos_colls:
-            if isinstance(coll, LineCollection):
-                elems = np.asarray(coll.get_segments())[:, :, 0].max(axis=1)
+            if isinstance(coll, LineCollection) and len(clseg:=np.asarray(coll.get_segments())) > 0:
+                elems = clseg[:, :, 0].max(axis=1)
             else:
                 paths, offs = coll.get_paths(), coll.get_offsets()
                 if len(paths) > len(offs):
@@ -1125,8 +1140,11 @@ def run_animation(candles:int = 100, interval:int = 100, log:bool = False,
 
             window_colls[coll] = {'pos':elems, 'dfc':base_fc, 'dec':base_ec}
 
-        for ax in named_axes.values():
+        for name, ax in named_axes.items():
             convert_lines(ax)
+
+            if name != 'price' and name != 'volume':
+                bvert_cache(ax)
 
             # Bbox
             bbox_dict = {}
@@ -1148,6 +1166,7 @@ def run_animation(candles:int = 100, interval:int = 100, log:bool = False,
     f = 0
     cut_index = 0
     bbox_clips = []
+    vert_cache = {}
     window_colls = {}
     update_delate = []
 
@@ -1155,7 +1174,35 @@ def run_animation(candles:int = 100, interval:int = 100, log:bool = False,
             _cm.data_state._data_width*0.9)
     load_prgs.next()
 
-    def set_ylim(ax:Axes, top:float|None = None, bottom:float|None = None) -> None:
+    def scaley_inx(ax:Axes, x0:float, x1:float, pad:float=0.1) -> None:
+        """
+        Scale y in x
+
+        Set auto ylim only considering a range in x.
+
+        Args:
+            ax (Axes): Axes.
+            x0 (float): X point further to the left.
+            x1 (float): X point further to the right.
+            pad (float, optional): Margin, percentage of range.
+        """
+        nonlocal vert_cache
+
+        cache = vert_cache.get(ax)
+        if cache is None:
+            return
+    
+        a = np.searchsorted(cache[0], x0, 'left')
+        b = np.searchsorted(cache[0], x1, 'right')
+        if a == b: return
+
+        v = cache[1][a:b]
+        lo, hi = v.min(), v.max()
+        rng = (hi - lo) * pad
+
+        set_ylim(ax, lo-rng, hi+rng)
+
+    def set_ylim(ax:Axes, bottom:float|None = None, top:float|None = None) -> None:
         """
         Set y limits
 
@@ -1164,12 +1211,14 @@ def run_animation(candles:int = 100, interval:int = 100, log:bool = False,
 
         Args:
             ax (Axes): Axes.
-            top (float|None): Top limit.
             bottom (float|None): Bottom limit.
+            top (float|None): Top limit.
         """
         if not top and not bottom:
             return
         elif ax.get_ylim() == (bottom, top):
+            return
+        elif top == bottom:
             return
 
         ax.set_ylim(bottom, top) # pyrefly: ignore
@@ -1237,14 +1286,15 @@ def run_animation(candles:int = 100, interval:int = 100, log:bool = False,
 
             if name == 'price':
                 if not candle_pov:
-                    set_ylim(ax, data['low'].min()-ylim_range*0.1,
-                                data['high'].max()+ylim_range*0.1,)
+                    set_ylim(ax, bottom=data['low'].min()-ylim_range*0.1,
+                                top=data['high'].max()+ylim_range*0.1,)
                 else:
                     rng = candle_pov if isinstance(candle_pov, float|int) else 0.25
-                    set_ylim(ax, data['low'].iloc[f]-ylim_range*rng, 
-                                data['high'].iloc[f]+ylim_range*rng,)
+                    set_ylim(ax, bottom=data['low'].iloc[-1]-ylim_range*rng, 
+                                top=data['high'].iloc[-1]+ylim_range*rng,)
             elif name == 'volume':
-                set_ylim(ax, data['volume'].max()*1.1 or 1)
+                set_ylim(ax, top=data['volume'].max()*1.1 or 1)
+            else: scaley_inx(ax, data.index[0], data.index[-1])
         return ()
 
     fig.autofmt_xdate()
@@ -1266,7 +1316,7 @@ def run_animation(candles:int = 100, interval:int = 100, log:bool = False,
     )
 
 def reg_indicator(panel:str|None=None, color:str|list|None=None, 
-                name:str|None=None, **config:dict) -> Callable:
+                name:str|None=None, **config:Any) -> Callable:
     """
     Register indicator
 
@@ -1278,14 +1328,14 @@ def reg_indicator(panel:str|None=None, color:str|list|None=None,
         dt_source (str|None, optional): Select data source to the indicator.
             Columns of 'data': 'close', 'open', 'low', 'high', 'volume'.
             If it is None, applies the saved default or passes the entire dataframe.
-        **kwargs (dict): Indicator known arguments.
+        **kwargs (Any): Indicator known arguments.
 
     Args:
         panel (str|None, optional): Name of panel to draw the indicator, 
             panels: 'price', 'volume', another indicator.
         color (str|list|None, optional): Indicator color, None = random color.
         name (str|None, optional): If it already exists, a number will be added at the end.
-        **config (dict): Extra config update to the saved data.
+        **config (Any): Extra config update to the saved data.
 
     Returns:
         Callable: Function wrapped up to take function and arguments from the indicator.
@@ -1300,8 +1350,8 @@ def reg_indicator(panel:str|None=None, color:str|list|None=None,
     if _cm.data_state._data is None:
         raise exception.PlotError('Data not loaded.')
 
-    def __add_indicator(func:Callable, *args:tuple, 
-        dt_source:str|None = None, **kwargs:dict) -> str:
+    def __add_indicator(func:Callable, *args, 
+        dt_source:str|None = None, **kwargs:Any) -> str:
         """
         Add indicator
 
@@ -1309,11 +1359,11 @@ def reg_indicator(panel:str|None=None, color:str|list|None=None,
 
         Args:
             func (Callable): Indicator function. The output must be aligned with 'data'.
-            *args (tuple): Indicator arguments.
+            *args: Indicator arguments.
             dt_source (str|None, optional): Select data source to the indicator.
                 Columns of 'data': 'close', 'open', 'low', 'high', 'volume'.
                 If it is None, applies the default save. Default 'close'.
-            **kwargs (dict): Indicator known arguments.
+            **kwargs (Any): Indicator known arguments.
 
         Returns:
             str: Indicator registered name.

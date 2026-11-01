@@ -372,10 +372,12 @@ def draw_indicators(indicators:Sequence[str], named_axes:dict[str, Axes],
                 )
 
             if artist: artists.extend(artist if isinstance(artist, list) else [artist])
-        legends[panel]['handles'].append(tuple(i for i in artists))
-        legends[panel]['labels'].append(mathform(rname.upper(), 
-            f"{(', '.join(names) if names is not None else 'line')}{'; '+'; '.join(
-                map(str,adef.values()))if adef else ''}".lower()))
+
+        if artists:
+            legends[panel]['handles'].append(tuple(i for i in artists))
+            legends[panel]['labels'].append(mathform(rname.upper(), 
+                f"{(', '.join(names) if names is not None else 'line')}{'; '+'; '.join(
+                    map(str,adef.values()))if adef else ''}".lower()))
 
     for panel in legends:
         if not any(legends[panel]['handles']) or not legends[panel]['labels']:
