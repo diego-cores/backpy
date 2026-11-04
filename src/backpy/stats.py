@@ -10,7 +10,6 @@ Functions:
     average_ratio: Based on the take profit and stop loss 
             positions, it calculates an average ratio.
     profit_fact: Calculate the profit factor of the values.
-    gain_loss_diff: Calculate the difference between the sum of gains and the sum of losses.
     math_hope: Calculate the mathematical expectation of the values.
     math_hope_relative: Calculate the relative mathematical 
             expectation based on the average_ratio and the profits.
@@ -60,23 +59,23 @@ from . import utils
 
 logger:logging.Logger = logging.getLogger(__name__)
 
-def average_ratio(trades:pd.DataFrame) -> float:
+def average_ratio(profits:pd.Series) -> float:
     """
     Average ratio.
 
     Based on the profit, it calculates an average ratio.
 
     Args:
-        trades (DataFrame): A dataframe with 'profitPer' column.
+        profits (Series): Returns on each operation.
 
     Returns:
         float: Average ratio.
     """
 
-    if 'profitPer' in trades.columns:
+    if len(profits) > 0:
 
-        return ((trades['profitPer'][trades['profitPer'] > 0].mean()
-                / abs(trades.loc[:, 'profitPer'][trades['profitPer'] < 0]).mean()))
+        return ((profits[profits > 0].mean() / 
+            profits[profits < 0].abs().mean()))
     return 0
 
 def profit_fact(profits:pd.Series|np.ndarray) -> float:
@@ -103,26 +102,6 @@ def profit_fact(profits:pd.Series|np.ndarray) -> float:
                 / abs(profits[neg].sum()))
     return 0
 
-def gain_loss_diff(profits:pd.Series|np.ndarray) -> float:
-    """
-    Gain-loss difference.
-
-    Calculate the difference between the sum of gains and the sum of losses.
-
-    Args:
-        profits (Series|ndarray): Returns on each operation.
-
-    Returns:
-        float: Gain-loss difference.
-    """
-    profits = profits[~np.isnan(profits)]
-    if ((profits>0).sum() > 0 
-        and (profits<=0).sum() > 0):
-
-        return (profits[profits>0].sum()
-                - abs(profits[profits<=0].sum()))
-    return 0
-
 def math_hope(profits:pd.Series) -> float:
     """
     Math hope.
@@ -141,7 +120,7 @@ def math_hope(profits:pd.Series) -> float:
                 - ((profits < 0).sum()/len(profits.index)
             * -profits[profits < 0].mean()))
 
-def math_hope_relative(trades:pd.DataFrame, profits:pd.Series) -> float:
+def math_hope_relative(profits:pd.Series) -> float:
     """
     Math hope relative.
 
@@ -149,14 +128,13 @@ def math_hope_relative(trades:pd.DataFrame, profits:pd.Series) -> float:
         expectation based on the average_ratio and the profits.
 
     Args:
-        trades (DataFrame): A dataframe with 'profit' column.
         profits (Series): Returns on each operation.
 
     Returns:
         float: Math hope relative.
     """
 
-    return winnings(profits)*average_ratio(trades)-(1-winnings(profits))
+    return winnings(profits)*average_ratio(profits)-(1-winnings(profits))
 
 def winnings(profits:pd.Series|np.ndarray) -> float:
     """
@@ -1489,7 +1467,7 @@ def stats_trades(data:bool = False, name:Sequence[str|int|None]|str|int|None = N
                                     *np.sqrt(trades_data['d_year_days']), 2),
                         _cm.COLORS['YELLOW']],
 
-        'Average ratio':[utils.round_r(average_ratio(trades), 2),
+        'Average ratio':[utils.round_r(average_ratio(trades.loc[:, 'profit']), 2),
                         _cm.COLORS['YELLOW'],],
 
         'Average return':[str(round(
@@ -1509,9 +1487,6 @@ def stats_trades(data:bool = False, name:Sequence[str|int|None]|str|int|None = N
         'Profit fact':[_profit_fact:=utils.round_r(profit_fact(trades.loc[:, 'profit']), 3),
                 _cm.COLORS['GREEN'] if _profit_fact > 1 else _cm.COLORS['RED'],],
 
-        'Gain loss diff':[_gain_diff:=utils.round_r(gain_loss_diff(trades.loc[:, 'profit']), 3),
-                _cm.COLORS['GREEN'] if _gain_diff > 0 else _cm.COLORS['RED'],],
-
         'Return diary std':[(_return_std:=utils.round_r(np.std((diary_return.dropna()-1)*100,ddof=1), 2)),
                     _cm.COLORS['YELLOW'] if _return_std > 1 else _cm.COLORS['GREEN'],],
 
@@ -1521,8 +1496,7 @@ def stats_trades(data:bool = False, name:Sequence[str|int|None]|str|int|None = N
         'Math hope':[_math_hope:=round(math_hope(trades.loc[:, 'profit']), 3),
             _cm.COLORS['GREEN'] if _math_hope > 0 else _cm.COLORS['RED'],],
 
-        'Math hope r':[_math_hope_r:=round(
-                math_hope_relative(trades, trades.loc[:, 'profitPer']), 3),
+        'Math hope r':[_math_hope_r:=round(math_hope_relative(trades.loc[:, 'profit']), 3),
             _cm.COLORS['GREEN'] if _math_hope_r > 0 else _cm.COLORS['RED'],],
 
         'Historical var':[0 if trades['profit'].dropna().empty else utils.round_r(

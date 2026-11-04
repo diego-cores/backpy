@@ -20,7 +20,7 @@ import numpy as np
 from typing import Callable, Any, cast
 from abc import ABC, abstractmethod
 from functools import wraps
-from uuid import uuid4
+from math import isnan
 import logging
 
 from . import indicators as idc
@@ -117,8 +117,11 @@ class StrategyClass(ABC):
         __orders_nclose: If set True, the orders are not ordered so that 
             the closest ones are executed first.
         __idc_data: Saved data from the indicators.
+        __fast_idc_id: Fast access dictionary for indicator id.
+        __unique_id: ID number.
         __buffer: Buffer to concatenate DataFrame.
         __to_delete: Lists of indexes to remove from lists.
+        __preload_idx: Preload arange.
 
     Methods:
         tz_london: Return True if its London time zone.
@@ -179,6 +182,7 @@ class StrategyClass(ABC):
         __data_updater: Updates all data with the provided DataFrame.
         __run_orders: Logic responsible for ordering and executing orders.
         __run_temporary_cmm: Execute temporary commissions.
+        __get_preload_idx: Get the preload indices.
         __before: This function is used to run trades and other operations.
     """
 
@@ -209,7 +213,9 @@ class StrategyClass(ABC):
 
     __buffer:dict
     __idc_data:dict
+    __fast_idc_id:dict
 
+    __unique_id:int
     __init_funds:float
     __commission:flx.CostsValue
     __spread_pct:flx.CostsValue
@@ -228,6 +234,7 @@ class StrategyClass(ABC):
     __positions:list
     __pos_record:flx.ChunkWrapper
     __to_delete:dict
+    __preload_idx:np.ndarray
 
     def __init__(self, data:pd.DataFrame|None = None) -> None: 
         """
@@ -246,7 +253,7 @@ class StrategyClass(ABC):
         self.hour = 0.
         self.__data_adf = data
         self.__data_awr = flx.DataWrapper(data)
-        self.__data_ind = data.index.values
+        self.__data_ind = np.ascontiguousarray(data.index.values)
         utils.nowriteable_dataframe(self.__data_adf)
 
         self.__tcmm_bounds = []
@@ -273,7 +280,9 @@ class StrategyClass(ABC):
 
         self.__buffer = {}
         self.__idc_data = {}
+        self.__fast_idc_id = {}
 
+        self.__unique_id = 0
         self.icon = cm_.data_state._data_icon
         self.width = cm_.data_state._data_width or 0
         self.interval = cm_.data_state._data_interval
@@ -324,6 +333,8 @@ class StrategyClass(ABC):
         self.__pos_record = flx.ChunkWrapper([], chunk_size=self.__chunk_size)
 
         self.__to_delete = {}
+        self.__preload_idx = np.arange(self.__chunk_size)
+        self.__preload_idx.flags.writeable = False
 
         # Set decorators
         # Indicators
@@ -335,8 +346,7 @@ class StrategyClass(ABC):
             elif getattr(attr, '_store', False):
                 logger.debug("Adding __data_store decorator to '%s'", name)
                 decorator = self.__data_store(attr)
-                setattr(self, name, 
-                    lambda *args, dec=decorator, **kwargs: dec(*args, **kwargs))
+                setattr(self, name, decorator)
 
         # User indicators
         for name in dir(self): 
@@ -495,21 +505,26 @@ class StrategyClass(ABC):
                 DataWrapper: Function result.
             """
 
-            id = self.__func_idg(func, *args, **kwargs)[0]
+            fk = (func, *map(id, args), *kwargs, *map(id, kwargs.values()))
+    
+            if fk not in self.__fast_idc_id:
+                id_ = self.__func_idg(func, *args, **kwargs)
 
-            if id in self.__idc_data:
-                if cut: return self.__data_cut(self.__idc_data[id], last)
+                if id_ not in self.__idc_data:
+                    logger.debug('Generating indicator')
+                    result = flx.DataWrapper(func(*args, **kwargs))
+                    result.unwrap().flags.writeable = False
+                    self.__idc_data[id_] = result
+                else:
+                    result = self.__idc_data[id_]
+    
+                if len(self.__fast_idc_id) >= 1024:
+                    self.__fast_idc_id.clear()
+                self.__fast_idc_id[fk] = ((args, kwargs), id_)
+            else: 
+                result = self.__idc_data[self.__fast_idc_id[fk][1]]
 
-                return self.__idc_data[id]
-
-            logger.debug('Generating indicator')
-            result = flx.DataWrapper(func(*args, **kwargs))
-            result.unwrap().flags.writeable = False
-
-            self.__idc_data[id] = result
-            if cut: return self.__data_cut(result, last)
-
-            return result
+            return self.__data_cut(result, last) if cut else result
         return __wr_func
 
     def __uidc(self, func:Callable) -> Callable:
@@ -541,30 +556,38 @@ class StrategyClass(ABC):
                 DataWrapper: Function result.
             """
 
-            id = self.__func_idg(func, None, *args, **kwargs)[0]
+            fk = ('u', func, *map(id, args), *kwargs, *map(id, kwargs.values()))
 
-            if id in self.__idc_data:
-                return self.__uidc_cut(self.__idc_data[id])
+            if fk not in self.__fast_idc_id:
+                id_ = self.__func_idg(func, None, *args, **kwargs)
 
-            logger.debug('Generating user indicator')
-            result = flx.DataWrapper(func(self.__data_adf.copy(), *args, **kwargs))
-            self.__idc_data[id] = result
+                if id_ not in self.__idc_data:
+                    logger.debug('Generating user indicator')
+                    result = flx.DataWrapper(func(self.__data_adf.copy(), *args, **kwargs))
+                    self.__idc_data[id_] = result
+                else:
+                    result = self.__idc_data[id_]
+
+                if len(self.__fast_idc_id) >= 1024:
+                    self.__fast_idc_id.clear()
+                self.__fast_idc_id[fk] = ((args, kwargs), id_)
+            else: 
+                result = self.__idc_data[self.__fast_idc_id[fk][1]]
 
             return self.__uidc_cut(result)
         return __wr_func
 
-    def __func_idg(self, func:Callable, *args, **kwargs) -> tuple[str, dict]:
+    def __func_idg(self, func:Callable, *args, **kwargs) -> str:
         """
         Function id generator
 
-        Generates an id for a function call 
-            and returns all arguments with defaults.
+        Generates an id for a function call.
 
         Args:
             func (Callable): Function.
 
         Returns:
-            tuple[str,dict]: Generated id and arguments.
+            str: Generated id.
         """
 
         arguments = utils.get_arguments(func, *args, **kwargs)
@@ -576,10 +599,8 @@ class StrategyClass(ABC):
             key = self.__data_key.get(id(v), None)
             arguments[k] = (key if key is not None else utils.gen_datakey(v, size=8))
 
-        args_wo = arguments.copy()
-        args_wo.pop('cut', None); args_wo.pop('last', None)
-
-        return func.__name__ + ':' + '-'.join(map(str, args_wo.values())), arguments
+        return func.__name__ + ':' + '-'.join(
+            [str(v) for k, v in arguments.items() if k not in ('cut', 'last')])
 
     def __uidc_cut(self, data:flx.DataWrapper) -> flx.DataWrapper:
         """
@@ -597,7 +618,8 @@ class StrategyClass(ABC):
         if len(data) != len(self.__data_adf):
             raise ValueError('Length different from data.')
 
-        result = flx.DataWrapper(data[:self.__data_index], getattr(data, '_columns'), alert=True)
+        result = flx.DataWrapper.from_array(
+            data.unwrap()[:self.__data_index], columns=data._columns, alert=True)
         result._index = data._index
 
         return result
@@ -619,14 +641,15 @@ class StrategyClass(ABC):
 
         limit = self.__data_index or 0
 
-        return flx.DataWrapper(
-            data[limit-last:limit] 
-            if last is not None and last < limit 
-            else data[:limit],
-            columns=data._columns, 
-            index=data._index, alert=True)
+        arr = data.unwrap()
+        sliced = (arr[limit-last:limit]
+                if last is not None and last < limit
+                else arr[:limit])
+    
+        return flx.DataWrapper.from_array(
+            sliced, columns=data._columns, index=data._index, alert=True)
 
-    def __data_updater(self, index:int, balance:list[float] | None = None) -> None:
+    def __data_updater(self, index:int, balance:list[float]|None = None) -> None:
         """
         Data updater
 
@@ -634,17 +657,18 @@ class StrategyClass(ABC):
 
         Args:
             index (int): Index at which the data must be cut.
+            balance (list[float]|None): Balance list.
         """
 
-        logger.debug('Updating data')
-        data = flx.DataWrapper(self.__data_awr.unwrap()[:index])
+        cdata = self.__data_awr.unwrap()[:index]
+        data = flx.DataWrapper.from_array(cdata)
         dates = self.__data_ind[:index]
 
-        self.open = data['open']
-        self.high = data['high']
-        self.low = data['low']
-        self.close = data['close']
-        self.volume = data['volume']
+        self.open = cdata['open']
+        self.high = cdata['high']
+        self.low = cdata['low']
+        self.close = cdata['close']
+        self.volume = cdata['volume']
         self.date = dates
 
         last_date = dates[-1] if len(dates) > 0 else 0
@@ -670,7 +694,7 @@ class StrategyClass(ABC):
                 value is the 'orderPrice' of the position.
         """
 
-        ids = [v['unionId'] for v in self.__orders if v['unionId'].split('/')[0] == 'w']
+        ids = [v['unionId'] for v in self.__orders if v['unionId'].partition('/')[0] == 'w']
         result = {}
 
         for i in self.__orders:
@@ -689,17 +713,19 @@ class StrategyClass(ABC):
         if not self.__orders:
             return
 
-        logger.debug('Checking orders')
-
         l_index = self.__view_in_orders()
-        self.__orders.sort(
-            key=lambda x: (
-                self.__orders_order.get(x['order'], 99),
-                (abs(x['orderPrice'] - (self.__data['open'][-1]
-                if x['order'] == 'op' or not x['unionId'] in l_index.keys()
-                else l_index[x['unionId']])) 
-                if not self.__orders_nclose else None)
-        ))
+        open_ = self.__data['open'][-1]
+        oo = self.__orders_order
+
+        if self.__orders_nclose:
+            self.__orders.sort(key=lambda x: oo.get(x['order'], 99))
+        else:
+            def key(x):
+                return oo.get(x['order'], 99), abs(x['orderPrice'] - (
+                    open_ if x['order'] == 'op' or x['unionId'] not in l_index
+                    else l_index[x['unionId']]
+                ))
+            self.__orders.sort(key=key)
 
         higher = self.__data['high'][-1]*(self.__spread_pct.get_taker()/100/2+1)
         lower = self.__data['low'][-1]*(1-self.__spread_pct.get_taker()/100/2)
@@ -712,7 +738,7 @@ class StrategyClass(ABC):
 
             # If the id contains 'w' it means that it waits for the position with the same id
             if isinstance(row['unionId'], str):
-                row_split = row['unionId'].split('/')
+                row_split = row['unionId'].partition('/')
 
                 if (row_split[0] == 'w' and self.__positions
                     and row_split[-1] in [v.get('unionId') for v in self.__positions]):
@@ -756,7 +782,7 @@ class StrategyClass(ABC):
         if a == b: return
 
         for idx, rate, price, mode in self.__temporary_cmm[a:b]:
-            if np.isnan(price):
+            if isnan(price):
                 price = self.__data['close'][-1]
             fee = price * rate
 
@@ -794,7 +820,6 @@ class StrategyClass(ABC):
         self.__run_orders()
 
         # Execute strategy
-        logger.debug("Executing 'next'")
         self.next()
 
         # Concat buffer
@@ -818,13 +843,15 @@ class StrategyClass(ABC):
             ChunkWrapper: Array with the values.
         """
 
-        types_dict = {str:'U16',
-                      int:float}
-        dtype = [(key, (types_dict[tp] if (tp:=type(v)) in list(types_dict.keys()) else tp)) 
-                 for key, v in values[0].items()]
-        vl_arr = np.array([tuple(d.values()) for d in values], dtype=dtype)
+        np_dtype = vlist.dtype
+        if np_dtype is None or vlist._pos == 0:
+            types_dict = {str:'U16', 
+                          int:float}
+            np_dtype = np.dtype(
+                [(key, types_dict.get(type(v), type(v))) for key, v in values[0].items()])
 
-        return vlist.append(vl_arr, dtype)
+        vl_arr = np.array([tuple(d.values()) for d in values], dtype=np_dtype)
+        return vlist.append(vl_arr, np_dtype)
 
     def __buff(self, name:str) -> list | None:
         """
@@ -875,23 +902,20 @@ class StrategyClass(ABC):
             index (list): list of indexes to save.
         """
 
-        if name not in self.__to_delete:
-            self.__to_delete.update({name:set(index)}); return
+        self.__to_delete.setdefault(name, set()).update(index)
 
-        self.__to_delete[name].update(index)
-
-    @staticmethod
-    def unique_id() -> str:
+    def unique_id(self) -> str:
         """
         Unique id
 
-        Generates a random id quickly.
+        Generates a sequential id, unique within this strategy instance.
 
         Returns:
             str: An unique id.
         """
 
-        return str(uuid4().int)
+        self.__unique_id += 1
+        return str(self.__unique_id)
 
     def act_taker(self, buy:bool = True, 
                   amount:float = np.nan) -> str:
@@ -908,7 +932,6 @@ class StrategyClass(ABC):
             str: unionId integer.
         """
 
-        logger.debug("Executes 'act_taker'")
         buy = bool(buy) # type: ignore
         ui = self.unique_id()
 
@@ -940,7 +963,6 @@ class StrategyClass(ABC):
             str: unionId integer.
         """
 
-        logger.debug("Executes 'act_limit'")
         buy = bool(buy) # type: ignore
 
         return self.__put_ord(
@@ -966,7 +988,6 @@ class StrategyClass(ABC):
                 None = the entire position.
         """
 
-        logger.debug("Executes 'act_close'")
         self.__act_reduce(index, self.__data['close'][-1], mode='taker', amount=amount)
 
     def __act_reduce(self, index:int, price:float, 
@@ -987,8 +1008,8 @@ class StrategyClass(ABC):
         amount = amount or np.nan
         position = self.__positions[index].copy()
 
-        pos_amount = position.get('amount')
-        if np.isnan(amount):
+        pos_amount = float(position['amount'])
+        if isnan(amount):
             amount = pos_amount
 
         position_close = price
@@ -998,7 +1019,6 @@ class StrategyClass(ABC):
         if mode == 'maker':
 
             commission = self.__commission.get_maker()
-            position_close_spread = price
         elif mode == 'taker':
 
             commission = self.__commission.get_taker()
@@ -1006,17 +1026,17 @@ class StrategyClass(ABC):
             slippage = price*(self.__slippage_pct.get_taker()/100)
 
             position_close_spread = (position_close-spread-slippage 
-                                    if position.get('typeSide')
+                                    if position['typeSide']
                                     else position_close+spread+slippage)
         else:
             raise ValueError('Not mode selected')
 
         # Fill data.
         position['positionClose'] = position_close_spread
-        position['positionDate'] = self.__data_cind[-1]
-        open = position.get('positionOpen')
+        position['positionDate'] = float(self.__data_cind[-1])
+        open = float(position['positionOpen'])
 
-        if position.get('typeSide'):
+        if position['typeSide']:
             profit_per_val = (position_close_spread-open)/open*100 
         else:
             profit_per_val = (open-position_close_spread)/open*100
@@ -1035,13 +1055,13 @@ class StrategyClass(ABC):
             if self.__orders:
                 self.__del('__orders', [
                     i for i,d in enumerate(self.__orders) 
-                    if (position.get('unionId') is not None and position.get('unionId') in (
-                        d.get('unionId').split('/')[-1], d.get('closeId')))
+                    if (position['unionId'] is not None and position['unionId'] in (
+                        d['unionId'].rpartition('/')[-1], d['closeId']))
                 ])
 
         exit_fee = 0.
-        if not np.isnan(pos_amount):
-            profit_per = position.get('profitPer')
+        if not isnan(pos_amount):
+            profit_per = position['profitPer']
             gross_profit = pos_amount * profit_per / 100
 
             if not self.__nper_commission:
@@ -1054,7 +1074,7 @@ class StrategyClass(ABC):
             self.__balance += gross_profit
 
             if org_amount <= amount:
-                position['profit'] -=  position.get('commission')
+                position['profit'] -=  position['commission']
                 position['commission'] += exit_fee
             else:
                 position['commission'] = exit_fee
@@ -1064,9 +1084,7 @@ class StrategyClass(ABC):
         else:
             position['profit'] = np.nan
 
-        if not '__pos_record' in self.__buffer:
-            self.__buffer['__pos_record'] = []
-        self.__buffer['__pos_record'].append(position)
+        self.__buffer.setdefault('__pos_record', []).append(position)
 
     def __put_pos(self, price:float, date:float, amount:float, 
                 type_side:bool, union_id:str, mode:str = 'taker') -> None:
@@ -1084,9 +1102,7 @@ class StrategyClass(ABC):
             mode (str, optional): Order type ('taker', 'maker').
         """
 
-        logger.debug('Placing position')
         position_price = price
-        where_date = np.searchsorted(self.__data_cind, date)
 
         mode = mode.lower()
         if mode == 'maker':
@@ -1094,7 +1110,7 @@ class StrategyClass(ABC):
             commission = self.__commission.get_maker()
 
         elif mode == 'taker':
-            position_price = self.__data['close'][where_date]
+            position_price = self.__data['close'][-1]
 
             commission = self.__commission.get_taker()
             slippage = position_price*(self.__slippage_pct.get_taker()/100)
@@ -1167,10 +1183,7 @@ class StrategyClass(ABC):
                 Returns True if the position was reduced, otherwise returns None.
         """
 
-        logger.debug("Reducing position in '%s'", price_name)
         if not (u_pos:=self.__union_pos(order['unionId'])):
-            logger.debug(
-                "The reduction was cancelled: No position was found with the same 'unionId'")
             return
 
         self.__act_reduce(
@@ -1245,8 +1258,8 @@ class StrategyClass(ABC):
         # Del closeId orders
         self.__del('__orders', [
             i for i, d in enumerate(self.__orders)
-            if (d.get('closeId') is not None 
-                and d.get('closeId') in (order['id'], order['closeId']))
+            if (d['closeId'] is not None 
+                and d['closeId'] in (order['id'], order['closeId']))
         ])
 
     def __get_union(self, data:pd.DataFrame, union_id:str) -> pd.DataFrame|None:
@@ -1299,11 +1312,11 @@ class StrategyClass(ABC):
                 True if correct False if not.
         """
 
-        if pd.isna(union_id) or union_id is None:
+        if union_id is None:
             return None, True
 
-        union_id = union_id.split('/')[-1]
-        func = np.max if type_side else np.min
+        union_id = union_id.rpartition('/')[-1]
+        func = max if type_side else min
 
         def get_union_price(data, col_name:str) -> tuple[bool|None, float|bool]:
             """
@@ -1327,14 +1340,17 @@ class StrategyClass(ABC):
                 return None, False
 
             if type(data) is list:
-                leak = {k: [d[k] for d in data if d.get('unionId') == union_id 
-                            and d.get('order', 'op') == 'op']
-                        for k in data[0].keys()}
+                keys = data[0].keys()
+                op_only = 'order' not in keys
 
-                if any(map(bool, leak.values())):
-                    leak_type_side = leak['typeSide'][0]
-                else:
+                leak = [
+                    d for d in data if d['unionId'] == union_id and (op_only or d['order'] == 'op')]
+                if not leak:
                     return None, False
+
+                leak_type_side = leak[0]['typeSide']
+                releak = (d[col_name] for d in leak )
+
             else:
                 leak = self.__get_union(data=data, union_id=union_id)
 
@@ -1343,10 +1359,12 @@ class StrategyClass(ABC):
                 else:
                     return None, False
 
+                releak = leak[col_name]
+
             comparision = leak_type_side == type_side
 
-            func = np.max if comparision else np.min
-            return comparision, func(leak[col_name])
+            func = max if comparision else min
+            return comparision, func(releak)
 
         comp_ord, union_ord = get_union_price(self.__orders, 'orderPrice')
         comp_pos, union_pos = get_union_price(self.__positions, 'positionOpen')
@@ -1368,7 +1386,7 @@ class StrategyClass(ABC):
             price_cn = func([union_pos_f, union_ord_f, union_ord_bff_f])
         assert price_cn is not None
 
-        return comp, price >= price_cn if func == np.max else price <= price_cn
+        return comp, price >= price_cn if func == max else price <= price_cn
 
     def __put_ord(self, order_type:str, price:float, amount:float | None = None, 
                   limit_price:float | None = None, buy:bool = True, 
@@ -1399,7 +1417,6 @@ class StrategyClass(ABC):
             str: unionId integer.
         """
 
-        logger.debug('Creating an order')
         amount = amount or np.nan
 
         close_id = str(int(close_id)) if close_id else None
@@ -1420,7 +1437,7 @@ class StrategyClass(ABC):
                         date=float(self.__data_cind[-1]),
                         amount=amount,
                         type_side=buy,
-                        union_id=union_id or self.unique_id(),
+                        union_id=ui,
                         mode='taker'
                     )
                     return ui
@@ -1459,6 +1476,22 @@ class StrategyClass(ABC):
 
         return union_id or ''
 
+    def __get_preload_idx(self, length:int) -> np.ndarray:
+        """
+        Get the preload indices.
+
+        Args:
+            length (int): The lenght of the index.
+
+        Returns:
+            np.ndarray: Arange unwritable index.
+        """
+
+        if length > len(self.__preload_idx):
+            self.__preload_idx = np.arange(int(length*1.5))
+            self.__preload_idx.flags.writeable = False
+        return self.__preload_idx[:length]
+
     def ord_put(self, order_type:str, price:float, amount:float | None = None, 
                 limit_price:float | None = None, union_id:str | int | None = None, 
                 close_id:str | int | None = None) -> str:
@@ -1483,7 +1516,6 @@ class StrategyClass(ABC):
             str: unionId integer.
         """
 
-        logger.debug("Executes 'ord_put'")
         if not order_type in (
             'stopLoss', 'takeProfit', 'takeLimit', 'stopLimit'):
             raise exception.OrderError('Bad order type')
@@ -1501,7 +1533,7 @@ class StrategyClass(ABC):
         elif len(self.__pos_record) > 0:
             last_data = self.__pos_record[-1]['unionId']
 
-        union_id = union_id or (last_data.split('/')[-1] if last_data else 0)
+        union_id = union_id or (last_data.rpartition('/')[-1] if last_data else 0)
 
         return self.__put_ord(
             order_type, 
@@ -1524,7 +1556,6 @@ class StrategyClass(ABC):
             index (int|float): Real index of the order to be deleted.
         """
 
-        logger.debug("Executes 'ord_rmv'")
         index = int(index)
 
         if not self.__orders:
@@ -1534,8 +1565,8 @@ class StrategyClass(ABC):
 
         self.__del('__orders', [index]+[
             i for i,d in enumerate(self.__orders) 
-            if order['id'] in (d.get('unionId').split('/')[-1], 
-                                d.get('closeId'))
+            if order['id'] in (d['unionId'].rpartition('/')[-1], 
+                                d['closeId'])
         ])
         self.__deli('__orders')
 
@@ -1555,12 +1586,10 @@ class StrategyClass(ABC):
                 Leave it as np.nan if you want to remove the amount.
         """
 
-        logger.debug("Executes 'ord_mod'")
         if price is None and amount is None:
             raise exception.OrderError('Nothing to modify.')
 
         order = self.__orders[index]
-        print(order)
 
         if price is not None:
             _, union = self.__price_check(
@@ -1608,7 +1637,7 @@ class StrategyClass(ABC):
 
         __pos_rec = self.__pos_record.values()
         if len(__pos_rec) == 0: 
-            return flx.DataWrapper(alert=True)
+            return flx.DataWrapper.empty(alert=True)
         elif (last != None and 
               (last <= 0 or last > len(self.__data))): 
 
@@ -1618,7 +1647,7 @@ class StrategyClass(ABC):
                             """, newline_exclude=True))
 
         if label and label in ('index', 'rIndex'):
-            __pos_rec:np.ndarray = np.arange(len(__pos_rec))
+            __pos_rec:np.ndarray = self.__get_preload_idx(len(__pos_rec))
 
         data = __pos_rec[
             len(__pos_rec) - last if last is not None and last < len(__pos_rec) else 0:]
@@ -1662,7 +1691,7 @@ class StrategyClass(ABC):
 
         __pos = self.__positions
         if not __pos or len(__pos) == 0: 
-            return flx.DataWrapper(alert=True)
+            return flx.DataWrapper.empty(alert=True)
         elif (last != None and 
               (last <= 0 or last > len(self.__data))): 
 
@@ -1674,7 +1703,7 @@ class StrategyClass(ABC):
         data_lf = lambda x: x[
             len(x) - last if last is not None and last < len(x) else 0:]
         if label and label.lower() == 'index':
-            return flx.DataWrapper(data_lf(np.arange(0, len(__pos))), alert=True)
+            return flx.DataWrapper.from_array(data_lf(self.__get_preload_idx(len(__pos))), alert=True)
 
         keys = list(__pos[0].keys())
         data_columns = keys.copy()
@@ -1737,7 +1766,7 @@ class StrategyClass(ABC):
 
         __ord = self.__orders
         if not __ord or len(__ord) == 0: 
-            return flx.DataWrapper(alert=True)
+            return flx.DataWrapper.empty(alert=True)
         elif (last != None and 
               (last <= 0 or last > len(self.__data))): 
 
@@ -1755,7 +1784,7 @@ class StrategyClass(ABC):
         data_lf = lambda x: x[
             len(x) - last if last is not None and last < len(x) else 0:]
         if label and label.lower() == 'index':
-            return flx.DataWrapper(data_lf(np.arange(0, len(__ord))), alert=True)
+            return flx.DataWrapper.from_array(data_lf(self.__get_preload_idx(len(__ord))), alert=True)
 
         keys = list(__ord[0].keys())
         data_columns = keys.copy()
@@ -1769,7 +1798,7 @@ class StrategyClass(ABC):
         for i,v in enumerate(__ord):
             if or_type != None and v['order'] != or_type:
                 continue
-            if ids != None and all(v[i_label] == ids[i_label] 
+            if ids != None and not all(v[i_label] == ids[i_label] 
                                    for i_label in ids.keys()):
                 continue
 

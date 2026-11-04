@@ -41,8 +41,11 @@ class DataWrapper(Generic[ScalarT]):
         _index: Pandas index
         _columns: Name of columns.
         _alert: Alert about performance.
+        _EMPTY: Empty np.ndarray.
 
     Methods:
+        from_array: Create DataWrapper from an array.
+        empty: Create an empty DataWrapper instance.
         insert: Inserts a value into the data list.
         to_dataframe: Returns what is stored in Pandas Dataframe.
         to_series: Returns what is stored in Pandas Series.
@@ -60,6 +63,7 @@ class DataWrapper(Generic[ScalarT]):
         __valid_columns: Returns the correct column names.
     """
 
+    _EMPTY:np.ndarray = np.empty(0)
     _columns:np.ndarray | range | None
     _index:np.ndarray | range | None
 
@@ -77,9 +81,9 @@ class DataWrapper(Generic[ScalarT]):
             data (list | dict[str, list] | ExtensionArray | ndarray | DataFrame 
                 | Series | Index | DataWrapper | None, optional): Value to store.
             columns (ndarray | Index | range | list | tuple | 
-                "DataWrapper" | None, optional): Column names.
+                DataWrapper | None, optional): Column names.
             index (ndarray | Index | list | tuple | 
-                "DataWrapper" | None, optional): Data index.
+                DataWrapper | None, optional): Data index.
             alert (bool): Alert about performance when running conversions that may take a long time.
         """
 
@@ -94,11 +98,55 @@ class DataWrapper(Generic[ScalarT]):
                         if columns_nd is None else columns_nd)
         self._alert = alert or False
 
-        super().__init__()
+    @classmethod
+    def from_array(cls, arr:np.ndarray, columns:np.ndarray|range|None = None, 
+            index:np.ndarray|range|None = None, alert:bool = False) -> DataWrapper:
+        """
+        From numpy array
+
+        Create a DataWrapper instance from a numpy array.
+
+        Args:
+            arr (ndarray): The numpy array to wrap.
+            columns (ndarray|range|None, optional): Column names.
+            index (ndarray|range|None, optional): Data index.
+            alert (bool, optional): Alert about performance.
+
+        Returns:
+            DataWrapper: The created DataWrapper instance.
+        """
+
+        self = object.__new__(cls)
+        self._data = arr 
+        self._index = index if index is not None else range(arr.size)
+        self._columns = columns
+        self._alert = alert
+        return self
+
+    @classmethod
+    def empty(cls, alert:bool = False) -> DataWrapper:
+        """
+        Empty
+    
+        Create an empty DataWrapper instance.
+
+        Args:
+            alert (bool, optional): Alert about performance.
+
+        Returns:
+            DataWrapper: The created DataWrapper instance.
+        """
+
+        self = object.__new__(cls)
+        self._data = cls._EMPTY[:]
+        self._index = None
+        self._columns = None
+        self._alert = alert
+        return self
 
     def __get_columns(self, 
             columns:(np.ndarray | pd.Index | range
-                | list | tuple | "DataWrapper" | None), 
+                | list | tuple | DataWrapper | None), 
             index:bool = False) -> np.ndarray|range|None:
         """
         Get columns.
@@ -107,7 +155,7 @@ class DataWrapper(Generic[ScalarT]):
 
         Args:
             columns (ndarray | Index 
-                | list | tuple | "DataWrapper" | None): 
+                | list | tuple | DataWrapper | None): 
                 Columns to convert.
             index (bool, optional): Instead of searching for 
                 the '_columns' attribute in 'DataWrapper' search for '_index'.
@@ -143,6 +191,8 @@ class DataWrapper(Generic[ScalarT]):
         """
         if data is None:
             return np.array([])
+        elif isinstance(data, np.ndarray):
+            return data
         elif isinstance(data, DataWrapper):
             return data.unwrap()
         elif isinstance(data, list):
@@ -155,8 +205,6 @@ class DataWrapper(Generic[ScalarT]):
                 data.to_records(index=False).view(np.ndarray))
         elif isinstance(data, (pd.Series, pd.Index)):
             return np.asarray(data.values)
-        elif isinstance(data, np.ndarray):
-            return data
         elif isinstance(data, ExtensionArray):
             return np.asarray(data)
 
@@ -379,7 +427,7 @@ class DataWrapper(Generic[ScalarT]):
                 try:
                     result = c_attr(*args, **kwargs)
 
-                    return DataWrapper(result) if isinstance(result, np.ndarray) else result
+                    return DataWrapper.from_array(result) if isinstance(result, np.ndarray) else result
                 except Exception as e:
                     raise RuntimeError(
                         f"Error when calling '{name}': {e}.")
@@ -396,13 +444,13 @@ class DataWrapper(Generic[ScalarT]):
     def __getitem__(self, index: int) -> ScalarT: ...
 
     @overload
-    def __getitem__(self, index: slice) -> DataWrapper[ScalarT]: ...
+    def __getitem__(self, index: slice) -> np.ndarray: ...
 
     @overload
     def __getitem__(self, index: str) -> np.ndarray: ...
 
-    def __getitem__(self, index:str|int|slice) -> np.ndarray | ScalarT | DataWrapper[ScalarT]:
-        if len(self._data) == 0: return self._data
+    def __getitem__(self, index:str|int|slice) -> np.ndarray | ScalarT:
+        if self._data.size == 0: return self._data
 
         return self._data[index]
 
@@ -410,11 +458,8 @@ class DataWrapper(Generic[ScalarT]):
         self._data[index] = value
 
     def __len__(self):
-        if (hasattr(self._data.dtype, "names") 
-            and self._data.dtype.names is not None):
-            return self._data.size
-
-        return len(self._data)
+        data = self._data
+        return data.size if data.dtype.names is not None else len(data)
 
     def __iter__(self):
         return iter(self._data)
@@ -426,19 +471,19 @@ class DataWrapper(Generic[ScalarT]):
         return str(self._data)
 
     def __add__(self, other):
-        return DataWrapper(
+        return DataWrapper.from_array(
             self._data + (other.unwrap() if isinstance(other, DataWrapper) else other))
 
     def __sub__(self, other):
-        return DataWrapper(
+        return DataWrapper.from_array(
             self._data - (other.unwrap() if isinstance(other, DataWrapper) else other))
 
     def __mul__(self, other):
-        return DataWrapper(
+        return DataWrapper.from_array(
             self._data * (other.unwrap() if isinstance(other, DataWrapper) else other))
 
     def __truediv__(self, other):
-        return DataWrapper(
+        return DataWrapper.from_array(
             self._data / (other.unwrap() if isinstance(other, DataWrapper) else other))
 
     if TYPE_CHECKING:
@@ -496,7 +541,7 @@ class CostsValue:
         """
 
         self._value = value
-        self._random = np.random.default_rng(seed)
+        self._random = rd.Random(seed)
         self._rand_supp = supp_random
         self._error = ' ' + (cust_error or '')
 
@@ -514,8 +559,11 @@ class CostsValue:
                     f"Tuple must have 1 or 2 elements: (maker, taker).{self._error}")
         else:
             self.__maker = self.__taker = self.__process_value(value)
+        
+        self.get_maker = self.__maker
+        self.get_taker = self.__taker
 
-    def __process_value(self, val: tuple | int | float) -> Callable:
+    def __process_value(self, val:tuple|int|float) -> Callable:
         """
         Process value.
 
@@ -523,7 +571,7 @@ class CostsValue:
         if it matches a 'random.uniform' or returns the fixed value.
 
         Args:
-            val (tuple | int | float): Value to evaluate.
+            val (tuple|int|float): Value to evaluate.
 
         Returns:
             Callable: The function that will return the random or fixed value.
@@ -552,8 +600,7 @@ class CostsValue:
         Returns:
             float: Maker value.
         """
-
-        return self.__maker()
+        ...
 
     def get_taker(self) -> float:
         """
@@ -562,8 +609,7 @@ class CostsValue:
         Returns:
             float: Taker value.
         """
-
-        return self.__taker()
+        ...
 
 class ChunkWrapper(np.ndarray):
     """
@@ -676,14 +722,15 @@ class ChunkWrapper(np.ndarray):
             ChunkWrapper: Returns the ChunkWrapper with the new data.
         """
 
-        if self._pos + len(data) > len(self):
+        data_len = len(data)
+        if self._pos + data_len > len(self):
             new_val = self.chunk_loader(dtype=dtype)
         else:
             new_val = self
 
-        new_val[new_val._pos:new_val._pos + len(data)] = data
+        new_val[new_val._pos:new_val._pos + data_len] = data
 
-        new_val._pos += len(data)
+        new_val._pos += data_len
 
         return new_val
 

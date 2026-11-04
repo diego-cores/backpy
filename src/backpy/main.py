@@ -751,11 +751,10 @@ def run_config(initial_funds:float = 10000, commission:tuple | float = 0,
             0 will execute before 99.
         on_limit (bool, optional): If True, the 'stopLimit' and 
             'takeLimit' orders are executed on the same candle if there is price.
-        chunk_size (int, optional): BackPy loads the variable space before 
-            executing your strategy in chunks, the size of these chunks 
-            can take up more memory or make the backtest faster, do not 
-            modify this variable if you do not need to, each value represents
-            a space saved for position logs. The default value is 10,000.
+        chunk_size (int, optional): BackPy loads some variables space before 
+            executing your strategy, the size of these preload space 
+            can take up more memory or make the backtest faster. 
+            The default value is 10,000.
     """
     # Exceptions
     if initial_funds < 0: 
@@ -837,10 +836,12 @@ def run(cls:type|Sequence[type], name:str|None = None, prnt:bool = True,
 
     # Progress bar variables
     t = time()
+    last_f = 0
     step_t = time()
     steph_index = 0
     step_history = np.zeros(10)
-    skip = max(1, _cm.data_state._data.shape[0] // _cm.user_config.max_bar_updates)
+    data_len = len(_cm.data_state._data.index)
+    skip = max(1, data_len // _cm.user_config.max_bar_updates)
 
     load_prgs = utils.ProgressBar()
 
@@ -858,11 +859,11 @@ def run(cls:type|Sequence[type], name:str|None = None, prnt:bool = True,
         if _cm.data_state._data is None: 
             return 0.
 
-        step_history[steph_index % 10] = time()-step_t
+        step_history[steph_index % 10] = (time()-step_t)/(f-last_f)
         steph_index += 1
         return time()-t + (
             ((md:=np.median(step_history)) + (time()-t - md*f)/f) 
-            * (_cm.data_state._data.shape[0]-f))
+            * (data_len-f))
 
     # Progress bar config
     if _cm.user_config.run_timer:
@@ -870,22 +871,21 @@ def run(cls:type|Sequence[type], name:str|None = None, prnt:bool = True,
             'RunTimer':lambda x=t: utils.num_align(time()-x),
             'TimerPredict':lambda: utils.num_align(prediction_calc())
         })
-    load_prgs.adder_add({'StepTime':lambda: utils.num_align(time()-step_t)})
+    load_prgs.adder_add({'StepTime':lambda: utils.num_align((time()-step_t)/(f-last_f))})
 
     if progress:
-        load_prgs.reset_size(_cm.data_state._data.shape[0])
+        load_prgs.reset_size(data_len)
 
     # Run strategy
     balance_rec = []
-    for f, _ in enumerate(_cm.data_state._data.index):
-        f += 1
+    for f in range(1, data_len+1):
 
         # Progress bar
-        if (progress and (f % skip == 0 or f >= _cm.data_state._data.shape[0]) 
-            and _cm.data_state._data.shape[0] >= f):
+        if (progress and (f % skip == 0 or f == data_len)):
             load_prgs._step = f-1
             load_prgs.next()
-        step_t = time()
+            step_t = time()
+            last_f = f
 
         for i in instances:
             i._StrategyClass__before(index=f, balance=balance_rec) # pyrefly: ignore

@@ -692,10 +692,7 @@ def gen_datakey(data:pd.Series|pd.DataFrame|np.ndarray, size:int = 8) -> str:
         str: The generated key.
     """
 
-    if isinstance(data, (pd.Series, pd.DataFrame)):
-        raw = data.to_numpy()
-    elif isinstance(data, np.ndarray):
-        raw = data
+    raw = data.to_numpy() if isinstance(data, (pd.Series, pd.DataFrame)) else data
 
     if raw.dtype == object:
         logger.warning(
