@@ -694,7 +694,7 @@ class StrategyClass(ABC):
                 value is the 'orderPrice' of the position.
         """
 
-        ids = [v['unionId'] for v in self.__orders if v['unionId'].partition('/')[0] == 'w']
+        ids = [v['unionId'] for v in self.__orders if v['unionId'].startswith('w/')]
         result = {}
 
         for i in self.__orders:
@@ -718,10 +718,12 @@ class StrategyClass(ABC):
         oo = self.__orders_order
 
         if self.__orders_nclose:
-            self.__orders.sort(key=lambda x: oo.get(x['order'], 99))
+            self.__orders.sort(
+                key=lambda x: oo[x['order']] if x['order'] in oo else 99)
         else:
             def key(x):
-                return oo.get(x['order'], 99), abs(x['orderPrice'] - (
+                rank = oo[x['order']] if x['order'] in oo else 99
+                return rank, abs(x['orderPrice'] - (
                     open_ if x['order'] == 'op' or x['unionId'] not in l_index
                     else l_index[x['unionId']]
                 ))
@@ -737,7 +739,7 @@ class StrategyClass(ABC):
                 continue
 
             # If the id contains 'w' it means that it waits for the position with the same id
-            if isinstance(row['unionId'], str):
+            if type(row['unionId']) is str:
                 row_split = row['unionId'].partition('/')
 
                 if (row_split[0] == 'w' and self.__positions
@@ -823,7 +825,8 @@ class StrategyClass(ABC):
         self.next()
 
         # Concat buffer
-        if (obff:=self.__buff('__orders')): self.__orders.extend(obff)
+        if (obff:=self.__buff('__orders')): 
+            self.__orders.extend(obff)
         if (psff:=self.__buff('__pos_record')): 
             self.__pos_record = self.__cn_insert(self.__pos_record, psff)
 

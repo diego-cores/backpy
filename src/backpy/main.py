@@ -1438,8 +1438,8 @@ def plot(log:bool = False, progress:bool = True, name:Sequence[str|int|None]|str
     All color styles:
         'lightmode', 'darkmode', 'emberday', 'ivory', 
         'arctic', 'rosegold', 'lilac', 'coral', 'mint', 
-        'porcelain', 'midnight', 'charcoal', 'mocha', 
-        'eclipse', 'orchid', 'bordeaux', 'abyss', 'pine'.
+        'porcelain', 'holly', 'midnight', 'charcoal', 'mocha', 
+        'eclipse', 'orchid', 'bordeaux', 'abyss', 'pine', 'champagne'.
 
     Draw styles:
         'candle': Typical Japanese candle. 

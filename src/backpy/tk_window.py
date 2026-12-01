@@ -12,6 +12,7 @@ Classes:
         modify the toolbar buttons and change colors.
 
 Functions:
+    get_icon_name: Get the icon file name based on the theme.
     new_paneledw: Generate a window with panels using 'CustomWin'.
     add_window: Add a tkinter window with 'CustomWin'.
 """
@@ -26,6 +27,8 @@ import matplotlib.pyplot as plt
 from importlib import resources
 from types import MethodType
 from time import monotonic
+from datetime import date
+from pathlib import Path
 import matplotlib as mpl
 import tkinter as tk
 import random as rd
@@ -467,6 +470,7 @@ class CustomWin:
                  buttons_color:str = '#000000', 
                  button_act:str = '#333333', 
                  geometry:str = '1200x600',
+                 icon:str|Path|None = None,
                  regen_title:bool = True) -> None:
         """
         __init__
@@ -480,6 +484,7 @@ class CustomWin:
             buttons_color (str, optional): Button color.
             button_act (str, optional): Color of the sunken buttons.
             geometry (str, optional): Window geometry.
+            icon (str|Path|None, optional): Path to the icon. If None, the BackPy icon theme is used.
             regen_title(bool, optional): If 'title' is callable, 
                 it is called again every 5s.
         """
@@ -513,7 +518,7 @@ class CustomWin:
 
         self.toolbar_added_buttons = {}
 
-        self.config_icon()
+        self.config_icon(icon=icon)
 
         self._after_id_title = None
         self.gen_title(title=self.title)
@@ -575,17 +580,25 @@ class CustomWin:
         self.gen_title(title)
         self._after_id_title = self.root.after(ms, lambda: self.gen_title(self.title))
 
-    def config_icon(self) -> None:
+    def config_icon(self, icon:str|Path|None = None) -> None:
         """
         Configure icon.
 
         Put the icon on the application and change its color.
         Use 'color_buttons' and 'color_frame' colors for black and white.
+
+        Args:
+            icon (str|Path|None, optional): Path to the icon. 
+                If None, the BackPy icon theme is used.
         """
 
-        icon = 'icon128x.png' if not _cm.user_config.halloween_logo else 'icon128xhwn.png'
-        with resources.as_file(resources.files('backpy.assets') / icon) as icon_path:
-            img = Image.open(icon_path).convert("RGBA")
+        icon_path = resources.files('backpy.assets') / get_icon_name(_cm.user_config.logo_theme)
+        if icon is not None:
+            user_path = Path(icon).expanduser()
+            if user_path.is_file(): icon_path = user_path
+
+        with icon_path.open("rb") as f, Image.open(f) as im:
+            img = im.convert("RGBA")
 
         gray = ImageOps.grayscale(img)
         colorized = ImageOps.colorize(gray, black=self.color_buttons, 
@@ -1502,6 +1515,26 @@ class CustomWin:
 
             self._main_after_id = self.root.after(50, lambda: self.show(block=False))
 
+def get_icon_name(theme:str|None = None) -> str:
+    """
+    Get icon file name
+
+    Get the file name of the icon based on the theme.
+
+    Args:
+        theme (str|None, optional): Theme name.
+
+    Returns:
+        str: Icon file name.
+    """
+
+    if theme is None or theme == 'auto':
+        month = date.today().month
+        theme = _cm.plot_state._theme_month.get(month, 'default')
+
+    default:str = _cm.plot_state._icon_theme['default']
+    return _cm.plot_state._icon_theme.get(theme, default)
+
 def new_paneledw(block:bool, force:bool = False, style:dict|None = None) -> None:
     """
     New paneled window
@@ -1545,7 +1578,8 @@ def new_paneledw(block:bool, force:bool = False, style:dict|None = None) -> None
         title=(lambda: rd.choice(custom_unfocus)) if len(custom_unfocus) > 0 else None,
         frame_color=style.get('fr', '#f0f0f0'),
         buttons_color=btn_color,
-        button_act=style.get('btna', '#333333'))
+        button_act=style.get('btna', '#333333'),
+        icon=_cm.user_config.custom_icon)
 
     window.tk_panels()
 
@@ -1636,7 +1670,8 @@ def add_window(fig:Figure, title:str|Callable|None = None, block:bool = True,
             title=((lambda: rd.choice(custom_unfocus)) if custom_unfocus else None) if focus_title else title,
             frame_color=style.get('fr', '#f0f0f0'),
             buttons_color=btn_color,
-            button_act=style.get('btna', '#333333'))
+            button_act=style.get('btna', '#333333'),
+            icon=_cm.user_config.custom_icon)
 
         plt.close(fig)
         mpl_canvas = window.mpl_canvas(fig=fig, title=title if focus_title else None)

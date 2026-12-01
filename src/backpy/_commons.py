@@ -52,6 +52,7 @@ from contextlib import contextmanager
 from matplotlib.lines import Line2D
 from matplotlib.pyplot import Axes
 from matplotlib.path import Path
+from datetime import date
 from copy import deepcopy
 import pandas as pd
 import numpy as np
@@ -110,7 +111,7 @@ class UserConfig():
 
     Note:
         These attribute only exist if tkinter package is installed:
-        'lift', 'fps_label', 'fps_only_draw', 'halloween_logo'.
+        'lift', 'fps_label', 'fps_only_draw', 'logo_theme', 'custom_icon'.
         The tkinter package comes by default in a normal Python installation, but in some
         installations, as well as on systems without a graphical interface, it may not.
         To verify, you can use the boolean variable 'TKINTER'.
@@ -127,7 +128,8 @@ class UserConfig():
             to jump over everything else when running.
         fps_label (bool): Set to True to display an FPS counter.
         fps_only_draw (bool): Set to True to only mesure draw function.
-        halloween_logo (bool): Set the custom Halloween logo. 
+        logo_theme (str): Theme of the BackPy icon. Values in 'PlotState._icon_theme'.
+        custom_icon (str | None): Path to a custom icon file. If None, the BackPy icon theme is used.
         graph_legend_fontsize (str|int): Font size in price graph legends.
             int or 'xx-small', 'x-small', 'small', 'medium', 'large', 'x-large', 'xx-large'.
         graph_legend_pname (bool): Displays a legend for 'price' and 'volume' in price graph.
@@ -165,7 +167,9 @@ class UserConfig():
         lift:bool = True
         fps_label:bool = False
         fps_only_draw:bool = False
-        halloween_logo:bool = True
+        logo_theme:str = 'auto'
+        # 'auto', 'default', 'halloween', 'christmas', 'newyear'
+        custom_icon:str|None = None
 
     graph_legend_fontsize:str|int = 'x-small' 
     # 'xx-small' > 'x-small' > 'small' > 'medium' > 'large' > 'x-large' > 'xx-large'
@@ -585,7 +589,8 @@ class PlotState():
 
     Note:
         These attribute only exist if tkinter package is installed:
-        _tkinter_root', '_panel_list', '_panel_wmax', '_anim_puntil', '_linked_toolbars'.
+        _tkinter_root', '_panel_list', '_panel_wmax', '_anim_puntil', 
+        '_linked_toolbars', '_icon_theme', '_theme_month'.
         The tkinter package comes by default in a normal Python installation, but in some
         installations, as well as on systems without a graphical interface, it may not.
         To verify, you can use the boolean variable 'TKINTER'.
@@ -599,6 +604,8 @@ class PlotState():
             If None, the pause is indefinite.
         _linked_toolbars: Dict of connected toolbars.
         _random_titles: Random titles for windows.
+        _icon_theme: Dict of icon themes.
+        _theme_month: Dict of icon themes by month.
         _custom_plot: Dict of custom graphical statistics.
         _plot_indicators: Indicators saved for plotting.
         _plt_styles: Styles for coloring trading charts.
@@ -612,6 +619,18 @@ class PlotState():
         _panel_wmax:int = 4
         _anim_puntil:float|None = None
         _linked_toolbars:dict = field(default_factory=lambda: {})
+
+        _icon_theme:dict = field(default_factory=lambda: {
+            'default': 'icon128x.png',
+            'halloween': 'icon128xhwn.png',
+            'christmas': 'icon128xmas.png',
+            'newyear': 'icon128xny.png',
+        })
+        _theme_month:dict = field(default_factory=lambda: {
+            1: 'newyear',
+            10: 'halloween',
+            12: 'christmas',
+        })
 
     _random_titles:list = field(default_factory=lambda: [
         f'BackPy v{_get_version()}',
@@ -700,6 +719,13 @@ class PlotState():
             'mk': {'u': '#1F7A4D', 'd': '#B02A37'},
             'psmk': {'u': '#1F7A4D', 'd': '#C62828'},
         },
+        'holly': {
+            'bg': ('#FFFFFF', '#FFF5F5', '#FCE4E6'), 'gdir': True,
+            'fr': '#3A0D14', 'btn': '#F5D98B', 'btna': '#FF6B5E',
+            'vol': '#F2B8BE', 'crss': '#9E0B22',
+            'mk': {'u': '#1F7A4D', 'd': '#D4141C'},
+            'psmk': {'u': '#2E8F5E', 'd': '#E8333B'},
+        },
 
         # dark
         'midnight': {
@@ -750,6 +776,13 @@ class PlotState():
             'vol': '#26402F', 'crss': '#DCE8D8',
             'mk': {'u': '#6FE08E', 'd': '#D9603F'},
             'psmk': {'u': '#6FE08E', 'd': '#E4674A'},
+        },
+        'champagne': {
+            'bg': ('#07070D', '#10101C', '#1A1A2E'), 'gdir': False,
+            'fr': '#030308', 'btn': '#F4D58D', 'btna': '#B8892B',
+            'vol': '#3A3354', 'crss': '#FFF1C9',
+            'mk': {'u': '#F4D58D', 'd': '#C77DFF'},
+            'psmk': {'u': '#FFE9A8', 'd': '#E0AAFF'},
         },
     })
 
